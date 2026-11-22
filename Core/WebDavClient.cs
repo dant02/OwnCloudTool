@@ -13,12 +13,21 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
         int deleted = 0;
         foreach (WebDavItem item in items.Where(item => !IsSamePath(item.Path, configuration.Route)))
         {
-            using var request = CreateRequest(HttpMethod.Delete, item.Href);
-            using var response = await httpClient.SendAsync(request, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            report?.Invoke($"Deleted {++deleted}: {item.Path}");
+            try
+            {
+                using var request = CreateRequest(HttpMethod.Delete, item.Href);
+                using var response = await httpClient.SendAsync(request, cancellationToken);
+                response.EnsureSuccessStatusCode();
+                report?.Invoke($"Deleted {++deleted}: {item.Path}");
+            }
+            catch (Exception ex)
+            {
+                // Catch and report specific deletion failure details
+                var statusText = $"Status {await GetStatusCodeAsync(ex)}";
+                report?.Invoke($"ERROR DELETING {item.Path}: Failed to delete item due to {statusText}. Details: {ex.Message}");
+            }
         }
-        report?.Invoke($"Cleanup finished. Deleted {deleted} item(s).");
+        report?.Invoke($"Cleanup finished. Attempted deletion of items.");
         return deleted;
     }
 
@@ -35,14 +44,23 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
             string relativePath = GetRelativeLocalPath(sourceRoute, file.Path);
             string destinationPath = Path.Combine(destinationFolder, relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
-            using var request = CreateRequest(HttpMethod.Get, file.Href);
-            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            await using Stream remote = await response.Content.ReadAsStreamAsync(cancellationToken);
-            await using var local = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            await CopyWithProgressAsync(remote, local, response.Content.Headers.ContentLength ?? file.ContentLength, index + 1, files.Count, relativePath, report, cancellationToken);
+            try
+            {
+                using var request = CreateRequest(HttpMethod.Get, file.Href);
+                using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                response.EnsureSuccessStatusCode();
+                await using Stream remote = await response.Content.ReadAsStreamAsync(cancellationToken);
+                await using var local = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None);
+                await CopyWithProgressAsync(remote, local, response.Content.Headers.ContentLength ?? file.ContentLength, index + 1, files.Count, relativePath, report, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // Catch and report specific download failure details
+                var statusText = $"Status {await GetStatusCodeAsync(ex)}";
+                report?.Invoke($"ERROR DOWNLOADING {file.Path}: Failed to download item due to {statusText}. Details: {ex.Message}");
+            }
         }
-        report?.Invoke($"Download finished. Saved files to '{destinationFolder}'.");
+        report?.Invoke($"Download finished.");
         return files.Count;
     }
 
@@ -57,8 +75,36 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
         }
     }
 
+    private static string EnsureSlashAtEnd(string text)
+    {
+        if (text == null)
+            text = string.Empty;
+
+        return text.EndsWith('/')
+            ? text
+            : text + "/";
+    }
+
     private static string GetRelativeLocalPath(string root, string item)
-    { string normalizedRoot = NormalizeDirectoryPath(root); string normalizedItem = NormalizePath(item); string relative = normalizedItem.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) ? normalizedItem[normalizedRoot.Length..] : Path.GetFileName(normalizedItem); return Path.Combine(relative.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(SanitizePathSegment).ToArray()); }
+    {
+        string normalizedRoot = NormalizeDirectoryPath(root);
+        string normalizedItem = NormalizePath(item);
+        string relative = normalizedItem.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase)
+            ? normalizedItem[normalizedRoot.Length..]
+            : Path.GetFileName(normalizedItem);
+        return Path.Combine([.. relative.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(SanitizePathSegment)]);
+    }
+
+    // Helper method to extract HTTP status code from an exception (more robust than relying on the inner exception)
+    private static async Task<string> GetStatusCodeAsync(Exception ex)
+    {
+        if (ex is HttpRequestException httpEx && httpEx.StatusCode.HasValue)
+        {
+            return ((int)httpEx.StatusCode).ToString();
+        }
+        // Fallback for other exception types or if the status code isn't immediately visible.
+        return "UNKNOWN";
+    }
 
     private static bool IsSamePath(string first, string second) => string.Equals(NormalizePath(first), NormalizePath(second), StringComparison.OrdinalIgnoreCase);
 
@@ -80,63 +126,87 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
         return request;
     }
 
-    private string GetPathFromHref(string href) => Uri.UnescapeDataString(GetRequestUri(href).AbsolutePath);
+    private string GetPathFromHref(string href)
+        => Uri.UnescapeDataString(GetRequestUri(href).AbsolutePath);
 
     private Uri GetRequestUri(string pathOrHref)
         => Uri.TryCreate(pathOrHref, UriKind.Absolute, out Uri? absolute)
         ? absolute
-        : new Uri(new Uri(configuration.Host.EndsWith('/') ? configuration.Host : configuration.Host + "/"), pathOrHref);
+        : new Uri(new Uri(EnsureSlashAtEnd(configuration.Host)), pathOrHref);
 
     private async Task<List<WebDavItem>> ListDirectoryAsync(string path, CancellationToken cancellationToken)
     {
         using var request = CreateRequest(new HttpMethod("PROPFIND"), path);
         request.Headers.TryAddWithoutValidation("Depth", "1");
 
-        using var response = await httpClient.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
-
-        var xml = new XmlDocument();
-        xml.Load(await response.Content.ReadAsStreamAsync(cancellationToken));
-
-        var manager = new XmlNamespaceManager(xml.NameTable);
-        manager.AddNamespace("d", "DAV:");
-
-        XmlNodeList? nodes = xml.SelectNodes("//d:response", manager);
-        if (nodes is null)
-            return [];
-
-        var items = new List<WebDavItem>();
-        foreach (XmlNode node in nodes)
+        try
         {
-            string? href = node.SelectSingleNode("d:href", manager)?.InnerText;
-            if (string.IsNullOrWhiteSpace(href))
-                continue;
+            using var response = await httpClient.SendAsync(request, cancellationToken);
+            response.EnsureSuccessStatusCode();
 
-            bool isCollection = node.SelectSingleNode(".//d:resourcetype/d:collection", manager) is not null;
-            string? length = node.SelectSingleNode(".//d:getcontentlength", manager)?.InnerText;
-            items.Add(new WebDavItem(href, GetPathFromHref(href), isCollection, long.TryParse(length, out long parsed) ? parsed : null));
+            var xml = new XmlDocument();
+            xml.Load(await response.Content.ReadAsStreamAsync(cancellationToken));
+
+            var manager = new XmlNamespaceManager(xml.NameTable);
+            manager.AddNamespace("d", "DAV:");
+
+            XmlNodeList? nodes = xml.SelectNodes("//d:response", manager);
+            if (nodes is null)
+                return [];
+
+            var items = new List<WebDavItem>();
+            foreach (XmlNode node in nodes)
+            {
+                string? href = node.SelectSingleNode("d:href", manager)?.InnerText;
+                if (string.IsNullOrWhiteSpace(href))
+                    continue;
+
+                bool isCollection = node.SelectSingleNode(".//d:resourcetype/d:collection", manager) is not null;
+                string? length = node.SelectSingleNode(".//d:getcontentlength", manager)?.InnerText;
+                items.Add(new WebDavItem(href, GetPathFromHref(href), isCollection, long.TryParse(length, out long parsed) ? parsed : null));
+            }
+            return items;
         }
-        return items;
+        catch (HttpRequestException httpEx)
+        {
+            // Explicitly log HTTP failure details if listing fails
+            throw new Exception($"WebDAV API request failed while listing contents of '{path}'. Status Code: {httpEx.StatusCode}. Error Message: {httpEx.Message}", httpEx);
+        }
+        catch (Exception ex)
+        {
+            throw new Exception($"An unexpected error occurred while listing directory contents at '{path}': {ex.Message}", ex);
+        }
     }
 
     private async Task<List<WebDavItem>> ListFilesRecursiveAsync(string sourcePath, Action<string>? report, CancellationToken cancellationToken)
     {
-        var files = new List<WebDavItem>(); var directories = new Stack<string>();
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { NormalizePath(sourcePath) };
+        var files = new List<WebDavItem>();
+        var directories = new Stack<string>();
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            NormalizePath(sourcePath)
+        };
         directories.Push(sourcePath);
         while (directories.Count > 0)
         {
             string current = directories.Pop();
             report?.Invoke($"Scanning {current}");
-            foreach (WebDavItem item in await ListDirectoryAsync(current, cancellationToken))
+            try
             {
-                if (IsSamePath(item.Path, current)) continue;
-                if (item.IsCollection)
+                foreach (WebDavItem item in await ListDirectoryAsync(current, cancellationToken))
                 {
-                    if (visited.Add(NormalizePath(item.Path)))
-                        directories.Push(NormalizeDirectoryPath(item.Path));
+                    if (IsSamePath(item.Path, current)) continue;
+                    if (item.IsCollection)
+                    {
+                        if (visited.Add(NormalizePath(item.Path)))
+                            directories.Push(NormalizeDirectoryPath(item.Path));
+                    }
+                    else files.Add(item);
                 }
-                else files.Add(item);
+            }
+            catch (Exception ex)
+            {
+                report?.Invoke($"SKIPPING RECURSION AT '{current}' due to listing error: {ex.Message}");
             }
         }
         return files;
