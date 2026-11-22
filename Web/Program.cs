@@ -5,10 +5,16 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.HttpOverrides;
 using OwnCloudTool.Core;
 using OwnCloudTool.Web;
+using OwnCloudTool.Web.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<JobStore>();
+
 builder.Services.AddHttpClient<WebDavClient>();
+builder.Services.Configure<WebDavCleanupSettings>(
+    builder.Configuration.GetSection("WebDavCleanup"));
+builder.Services.AddHostedService<PeriodicWebDavCleanupService>();
+
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
