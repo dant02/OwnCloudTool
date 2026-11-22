@@ -6,6 +6,8 @@ namespace OwnCloudTool.Core;
 
 public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration configuration)
 {
+    private Uri? fBaseUri = null;
+
     public async Task<int> CleanConfiguredRouteAsync(Action<string>? report = null, CancellationToken cancellationToken = default)
     {
         report?.Invoke($"Listing cleanup route: {configuration.Route}");
@@ -75,16 +77,6 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
         }
     }
 
-    private static string EnsureSlashAtEnd(string text)
-    {
-        if (text == null)
-            text = string.Empty;
-
-        return text.EndsWith('/')
-            ? text
-            : text + "/";
-    }
-
     private static string GetRelativeLocalPath(string root, string item)
     {
         string normalizedRoot = NormalizeDirectoryPath(root);
@@ -129,10 +121,13 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
     private string GetPathFromHref(string href)
         => Uri.UnescapeDataString(GetRequestUri(href).AbsolutePath);
 
-    private Uri GetRequestUri(string pathOrHref)
-        => Uri.TryCreate(pathOrHref, UriKind.Absolute, out Uri? absolute)
-        ? absolute
-        : new Uri(new Uri(EnsureSlashAtEnd(configuration.Host)), pathOrHref);
+    private Uri GetRequestUri(string path)
+    {
+        if (fBaseUri == null)
+            fBaseUri = new Uri(configuration.Host);
+
+        return new Uri(fBaseUri, path);
+    }
 
     private async Task<List<WebDavItem>> ListDirectoryAsync(string path, CancellationToken cancellationToken)
     {
