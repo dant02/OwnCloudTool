@@ -3,7 +3,7 @@ using OwnCloudTool.Core;
 var configuration = OwnCloudConfiguration.Load(Path.Combine(AppContext.BaseDirectory, "appsettings.json"));
 var command = args.Length > 0 ? args[0] : "clean";
 using var httpClient = new HttpClient();
-var webDav = new WebDavClient(httpClient, configuration);
+var webDav = new WebDavClient(httpClient, new OwnCloudConfiguration.RootConfiguration());
 
 if (string.Equals(command, "clean", StringComparison.OrdinalIgnoreCase))
 {

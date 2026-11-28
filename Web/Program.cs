@@ -5,15 +5,13 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.HttpOverrides;
 using OwnCloudTool.Core;
 using OwnCloudTool.Web;
-using OwnCloudTool.Web.Services;
+using static OwnCloudTool.Core.OwnCloudConfiguration;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<JobStore>();
 
+builder.Services.Configure<RootConfiguration>(builder.Configuration);
 builder.Services.AddHttpClient<WebDavClient>();
-builder.Services.Configure<WebDavCleanupSettings>(
-    builder.Configuration.GetSection("WebDavCleanup"));
-builder.Services.AddHostedService<PeriodicWebDavCleanupService>();
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -29,7 +27,7 @@ app.UseForwardedHeaders();
 string webUser = Environment.GetEnvironmentVariable("OWNCLOUDTOOL_WEB_USERNAME") ?? "admin";
 string? webPassword = Environment.GetEnvironmentVariable("OWNCLOUDTOOL_WEB_PASSWORD");
 if (string.IsNullOrWhiteSpace(webPassword))
-    throw new InvalidOperationException("Set OWNCLOUDTOOL_WEB_PASSWORD before starting the web application.");
+    webPassword = Guid.NewGuid().ToString(); // when not set make the password random
 
 app.Use(async (context, next) =>
 {
@@ -47,7 +45,7 @@ app.Use(async (context, next) =>
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 app.MapGet("/", (HttpRequest request, JobStore store) =>
 {
-    OwnCloudConfiguration config = LoadConfiguration();
+    OwnCloudSettings config = LoadConfiguration().OwnCloud!;
     string pathBase = request.PathBase.Value ?? string.Empty;
     var jobs = store.GetJobs().Select(job =>
     {
@@ -66,7 +64,7 @@ app.MapGet("/", (HttpRequest request, JobStore store) =>
 
     return Results.Content($$"""
         <!doctype html><html><head><title>OwnCloudTool</title><meta http-equiv="refresh" content="5"><style>body{font-family:system-ui;max-width:900px;margin:2rem auto}fieldset{margin:1rem 0;padding:1rem}input{min-width:28rem}button{padding:.5rem 1rem}table{border-collapse:collapse;width:100%}td,th{padding:.5rem;border-bottom:1px solid #ddd;text-align:left}.warning{color:#9b2c2c}</style></head><body>
-        <h1>OwnCloudTool</h1><p>Server: <code>{{Html(config.Host)}}</code><br>Cleanup route: <code>{{Html(config.Route)}}</code></p>
+        <h1>OwnCloudTool</h1><p>Server: <code>{{Html(config.Host ?? string.Empty)}}</code><br>Cleanup route: <code>{{Html(config.Route ?? string.Empty)}}</code></p>
         <fieldset><legend class="warning">Cleanup (permanently deletes items)</legend><form method="post" action="{{Html(pathBase)}}/jobs/clean"><button type="submit">Start cleanup</button></form></fieldset>
         <fieldset><legend>Download</legend><form method="post" action="{{Html(pathBase)}}/jobs/download"><label>WebDAV route <input name="route" required></label><br><label>Server folder <input name="folder" required></label><br><button type="submit">Start download</button></form></fieldset>
         <h2>Jobs</h2><table><tr><th>Type</th><th>Status</th><th>Latest detail</th><th>Started</th></tr>{{string.Join(string.Empty, jobs)}}</table></body></html>
@@ -112,8 +110,8 @@ void StartJob(JobStore store, string type, Func<WebDavClient, Action<string>, Ta
     });
 }
 
-OwnCloudConfiguration LoadConfiguration()
-    => OwnCloudConfiguration.Load(Path.Combine(AppContext.BaseDirectory, "appsettings.json"));
+RootConfiguration LoadConfiguration()
+    => Load(Path.Combine(AppContext.BaseDirectory, "appsettings.json"));
 
 static bool IsValid(string encoded, string username, string password)
 {

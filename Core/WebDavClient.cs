@@ -1,19 +1,28 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Xml;
+using static OwnCloudTool.Core.OwnCloudConfiguration;
 
 namespace OwnCloudTool.Core;
 
-public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration configuration)
+public sealed class WebDavClient(HttpClient httpClient, RootConfiguration configuration)
 {
     private Uri? fBaseUri = null;
 
     public async Task<int> CleanConfiguredRouteAsync(Action<string>? report = null, CancellationToken cancellationToken = default)
     {
-        report?.Invoke($"Listing cleanup route: {configuration.Route}");
-        List<WebDavItem> items = await ListDirectoryAsync(configuration.Route, cancellationToken);
         int deleted = 0;
-        foreach (WebDavItem item in items.Where(item => !IsSamePath(item.Path, configuration.Route)))
+        var c = configuration.OwnCloud;
+        if (c == null || c.Route == null)
+        {
+            report?.Invoke($"No route configured.");
+            return deleted;
+        }
+
+        report?.Invoke($"Listing cleanup route: {c.Route}");
+        List<WebDavItem> items = await ListDirectoryAsync(c.Route, cancellationToken);
+
+        foreach (WebDavItem item in items.Where(item => !IsSamePath(item.Path, c.Route)))
         {
             try
             {
@@ -114,7 +123,7 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
     private HttpRequestMessage CreateRequest(HttpMethod method, string pathOrHref)
     {
         var request = new HttpRequestMessage(method, GetRequestUri(pathOrHref));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(configuration.Credentials)));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(configuration?.OwnCloud?.Credentials ?? string.Empty)));
         return request;
     }
 
@@ -124,7 +133,7 @@ public sealed class WebDavClient(HttpClient httpClient, OwnCloudConfiguration co
     private Uri GetRequestUri(string path)
     {
         if (fBaseUri == null)
-            fBaseUri = new Uri(configuration.Host);
+            fBaseUri = new Uri(configuration.OwnCloud?.Host ?? string.Empty);
 
         return new Uri(fBaseUri, path);
     }
