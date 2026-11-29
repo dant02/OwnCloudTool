@@ -1,0 +1,63 @@
+@using OwnCloudTool.Web
+@using static OwnCloudTool.Core.OwnCloudConfiguration
+
+@{
+    var config = ViewData["Config"] as OwnCloudSettings;
+    var jobs = ViewData["Jobs"] as List<dynamic> ?? [];
+}
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>OwnCloudTool</title>
+    <meta http-equiv="refresh" content="5">
+    <style>
+        body { font-family:system-ui; max-width:900px; margin:2rem auto }
+        fieldset { margin:1rem 0; padding:1rem }
+        input { min-width:28rem }
+        button { padding:.5rem 1rem }
+        table { border-collapse:collapse; width:100% }
+        td,th { padding:.5rem; border-bottom:1px solid #ddd; text-align:left }
+        .warning { color:#9b2c2c }
+    </style>
+</head>
+<body>
+    <h1 class="text-xl">OwnCloudTool</h1>
+    <p>Server: <code>@config.Host</code><br>Cleanup route: <code>@config.Route</code></p>
+    
+    <fieldset class="warning">
+        <legend class="warning">Cleanup (permanently deletes items)</legend>
+        <form method="post" action="@ViewData["PathBase"]/home/clean">
+            <button type="submit">Start cleanup</button>
+        </form>
+    </fieldset>
+
+    <fieldset>
+        <legend>Download</legend>
+        <form method="post" action="@ViewData["PathBase"]/home/download">
+            <label>WebDAV route <input name="route" required></label><br>
+            <label>Server folder <input name="folder" required></label><br>
+            <button type="submit">Start download</button>
+        </form>
+    </fieldset>
+
+    <h2>Jobs</h2>
+    <table>
+        <tr>
+            <th>Type</th>
+            <th>Status</th>
+            <th>Latest detail</th>
+            <th>Started</th>
+        </tr>
+        @foreach (var job in jobs)
+        {
+            <tr>
+                <td>@job.Type</td>
+                <td>@job.Status</td>
+                <td>@job.LatestDetail</td>
+                <td>@job.StartedAt</td>
+            </tr>
+        }
+    </table>
+</body>
+</html>
