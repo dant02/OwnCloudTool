@@ -2,15 +2,20 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 using OwnCloudTool.Core;
 using OwnCloudTool.Web;
-using static OwnCloudTool.Core.OwnCloudConfiguration;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<JobStore>();
 
-builder.Services.Configure<RootConfiguration>(builder.Configuration);
+builder.Services.Configure<OwnCloudSettings>(builder.Configuration.GetSection("OwnCloud"));
+builder.Services.Configure<SchedulingSettings>(builder.Configuration.GetSection("Scheduling"));
 builder.Services.AddHttpClient<WebDavClient>();
+
+// Register the periodic cleanup service
+builder.Services.AddHostedService<CleanupJobService>();
+
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
@@ -66,10 +71,7 @@ public static class WebHelpers
         }
     }
 
-    public static RootConfiguration LoadConfiguration()
-        => Load(Path.Combine(AppContext.BaseDirectory, "appsettings.json"));
-
-    public static void StartJob(JobStore store, string type, Func<WebDavClient, Action<string>, Task> operation)
+    public static void StartJob(JobStore store, string type, OwnCloudSettings configuration, Func<WebDavClient, Action<string>, Task> operation)
     {
         WebJob job = store.Create(type);
         _ = Task.Run(async () =>
@@ -77,7 +79,7 @@ public static class WebHelpers
             try
             {
                 using var httpClient = new HttpClient();
-                var client = new WebDavClient(httpClient, LoadConfiguration());
+                var client = new WebDavClient(httpClient, configuration);
                 await operation(client, job.Report);
                 job.Complete();
             }
@@ -86,5 +88,26 @@ public static class WebHelpers
                 job.Fail(exception);
             }
         });
+    }
+}
+
+// Background service for periodic cleanup
+public class CleanupJobService(JobStore jobStore, IOptions<SchedulingSettings> schedule, IOptions<OwnCloudSettings> configuration) : IHostedService
+{
+    private readonly TimeSpan fInterval = schedule.Value.CleanupInterval ?? TimeSpan.FromHours(1);
+    private Timer? _timer;
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Run immediately, then schedule
+        Task.Run(() => WebHelpers.StartJob(jobStore, "WebDAV_Cleanup", configuration.Value, (client, report) => Task.CompletedTask), cancellationToken);
+        _timer = new Timer(_ => Task.Run(() => WebHelpers.StartJob(jobStore, "WebDAV_Cleanup", configuration.Value, (client, report) => Task.CompletedTask), cancellationToken), null, fInterval, fInterval);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        _timer?.Change(Timeout.Infinite, 0);
+        return Task.CompletedTask;
     }
 }

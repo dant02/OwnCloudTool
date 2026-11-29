@@ -1,18 +1,19 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using OwnCloudTool.Core;
 using OwnCloudTool.Web.Models;
-using static OwnCloudTool.Core.OwnCloudConfiguration;
 
 namespace OwnCloudTool.Web.Controllers
 {
     [Route("home")]
-    public class HomeController(JobStore aJobStore) : Controller
+    public class HomeController(JobStore aJobStore, IOptions<OwnCloudSettings> configuration) : Controller
     {
         [HttpPost]
         [Route("clean")]
         public IActionResult Clean()
         {
-            WebHelpers.StartJob(aJobStore, "Cleanup", async (client, report) => await client.CleanConfiguredRouteAsync(report));
+            WebHelpers.StartJob(aJobStore, "Cleanup", configuration.Value, async (client, report) => await client.CleanConfiguredRouteAsync(report));
             return RedirectToAction("Index");
         }
 
@@ -25,7 +26,7 @@ namespace OwnCloudTool.Web.Controllers
             if (string.IsNullOrWhiteSpace(route) || string.IsNullOrWhiteSpace(folder))
                 return BadRequest("Both route and folder are required.");
 
-            WebHelpers.StartJob(aJobStore, "Download", async (client, report) => await client.DownloadRouteAsync(route, folder, report));
+            WebHelpers.StartJob(aJobStore, "Download", configuration.Value, async (client, report) => await client.DownloadRouteAsync(route, folder, report));
             return RedirectToAction("Index");
         }
 
@@ -33,7 +34,7 @@ namespace OwnCloudTool.Web.Controllers
         [Route("index")]
         public IActionResult Index()
         {
-            OwnCloudSettings config = WebHelpers.LoadConfiguration().OwnCloud!;
+            OwnCloudSettings config = configuration.Value;
             var jobs = aJobStore.GetJobs().Select(job =>
                 new JobViewModel(job.Type,
                                  job.Status,

@@ -1,18 +1,17 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Xml;
-using static OwnCloudTool.Core.OwnCloudConfiguration;
 
 namespace OwnCloudTool.Core;
 
-public sealed class WebDavClient(HttpClient httpClient, RootConfiguration configuration)
+public sealed class WebDavClient(HttpClient httpClient, OwnCloudSettings configuration)
 {
     private Uri? fBaseUri = null;
 
     public async Task<int> CleanConfiguredRouteAsync(Action<string>? report = null, CancellationToken cancellationToken = default)
     {
         int deleted = 0;
-        var c = configuration.OwnCloud;
+        var c = configuration;
         if (c == null || c.Route == null)
         {
             report?.Invoke($"No route configured.");
@@ -123,7 +122,7 @@ public sealed class WebDavClient(HttpClient httpClient, RootConfiguration config
     private HttpRequestMessage CreateRequest(HttpMethod method, string pathOrHref)
     {
         var request = new HttpRequestMessage(method, GetRequestUri(pathOrHref));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(configuration?.OwnCloud?.Credentials ?? string.Empty)));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(configuration.Credentials ?? string.Empty)));
         return request;
     }
 
@@ -133,7 +132,7 @@ public sealed class WebDavClient(HttpClient httpClient, RootConfiguration config
     private Uri GetRequestUri(string path)
     {
         if (fBaseUri == null)
-            fBaseUri = new Uri(configuration.OwnCloud?.Host ?? string.Empty);
+            fBaseUri = new Uri(configuration.Host ?? string.Empty);
 
         return new Uri(fBaseUri, path);
     }
