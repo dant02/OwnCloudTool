@@ -1,9 +1,9 @@
-@using OwnCloudTool.Web
+@using OwnCloudTool.Web.Models
 @using static OwnCloudTool.Core.OwnCloudConfiguration
 
 @{
     var config = ViewData["Config"] as OwnCloudSettings;
-    var jobs = ViewData["Jobs"] as List<dynamic> ?? [];
+    var jobs = ViewData["Jobs"] as List<JobViewModel> ?? [];
 }
 
 <!DOCTYPE html>

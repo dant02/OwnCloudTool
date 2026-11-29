@@ -1,5 +1,6 @@
-using Microsoft.AspNetCore.Mvc;
 using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using OwnCloudTool.Web.Models;
 using static OwnCloudTool.Core.OwnCloudConfiguration;
 
 namespace OwnCloudTool.Web.Controllers
@@ -33,13 +34,11 @@ namespace OwnCloudTool.Web.Controllers
         public IActionResult Index()
         {
             OwnCloudSettings config = WebHelpers.LoadConfiguration().OwnCloud!;
-            var jobs = aJobStore.GetJobs().Select(job => new
-            {
-                Type = job.Type,
-                Status = job.Status,
-                LatestDetail = job.LastMessage ?? job.Error ?? "-",
-                StartedAt = job.StartedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
-            }).ToList();
+            var jobs = aJobStore.GetJobs().Select(job =>
+                new JobViewModel(job.Type,
+                                 job.Status,
+                                 job.LastMessage ?? job.Error ?? "-",
+                                 job.StartedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))).ToList();
 
             ViewData["Config"] = config;
             ViewData["Jobs"] = jobs;
