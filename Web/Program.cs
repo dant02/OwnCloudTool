@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.Extensions.Options;
 using OwnCloudTool.Core;
 using OwnCloudTool.Web;
 
@@ -88,26 +87,5 @@ public static class WebHelpers
                 job.Fail(exception);
             }
         });
-    }
-}
-
-// Background service for periodic cleanup
-public class CleanupJobService(JobStore jobStore, IOptions<SchedulingSettings> schedule, IOptions<OwnCloudSettings> configuration) : IHostedService
-{
-    private readonly TimeSpan fInterval = schedule.Value.CleanupInterval ?? TimeSpan.FromHours(1);
-    private Timer? _timer;
-
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        // Run immediately, then schedule
-        Task.Run(() => WebHelpers.StartJob(jobStore, "WebDAV_Cleanup", configuration.Value, (client, report) => Task.CompletedTask), cancellationToken);
-        _timer = new Timer(_ => Task.Run(() => WebHelpers.StartJob(jobStore, "WebDAV_Cleanup", configuration.Value, (client, report) => Task.CompletedTask), cancellationToken), null, fInterval, fInterval);
-        return Task.CompletedTask;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        _timer?.Change(Timeout.Infinite, 0);
-        return Task.CompletedTask;
     }
 }
